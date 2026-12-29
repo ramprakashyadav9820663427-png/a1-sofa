@@ -1,3 +1,4 @@
+﻿export const instant = false;
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -55,10 +56,10 @@ async function getProductBySlug(slug: string): Promise<Sofa | null> {
       description: { en: descEn, ne: descNe },
       startingPriceNpr: priceNum,
       priceLabel: priceNum
-        ? { en: `NPR ${priceNum.toLocaleString("en-IN")}`, ne: `रु. ${priceNum.toLocaleString("en-IN")}` }
-        : { en: "Price on Inquiry", ne: "मूल्यको लागि सम्पर्क गर्नुहोस्" },
-      fabric: toLocalized(doc.fabric, "Premium Velvet / Fabric", "प्रिमियम भेलभेट / फ्याब्रिक"),
-      frameMaterial: { en: "Solid Hardwood Frame", ne: "बलियो काठको फ्रेम" },
+        ? { en: `NPR ${priceNum.toLocaleString("en-IN")}`, ne: `à¤°à¥. ${priceNum.toLocaleString("en-IN")}` }
+        : { en: "Price on Inquiry", ne: "à¤®à¥‚à¤²à¥à¤¯à¤•à¥‹ à¤²à¤¾à¤—à¤¿ à¤¸à¤®à¥à¤ªà¤°à¥à¤• à¤—à¤°à¥à¤¨à¥à¤¹à¥‹à¤¸à¥" },
+      fabric: toLocalized(doc.fabric, "Premium Velvet / Fabric", "à¤ªà¥à¤°à¤¿à¤®à¤¿à¤¯à¤® à¤­à¥‡à¤²à¤­à¥‡à¤Ÿ / à¤«à¥à¤¯à¤¾à¤¬à¥à¤°à¤¿à¤•"),
+      frameMaterial: { en: "Solid Hardwood Frame", ne: "à¤¬à¤²à¤¿à¤¯à¥‹ à¤•à¤¾à¤ à¤•à¥‹ à¤«à¥à¤°à¥‡à¤®" },
       colours:
         Array.isArray(doc.colours) && doc.colours.length > 0
           ? doc.colours.map(String)
