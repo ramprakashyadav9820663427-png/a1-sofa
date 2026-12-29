@@ -55,6 +55,33 @@ interface OrderItem {
 
 type AdminTab = "add-product" | "categories" | "products" | "orders";
 
+function compressImageToDataUrl(
+  file: File,
+  maxWidth = 1000,
+  quality = 0.72
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / img.width);
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return resolve(String(reader.result));
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", quality));
+      };
+      img.onerror = reject;
+      img.src = String(reader.result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function AdminPage() {
   const [unlocked, setUnlocked] = useState(false);
   const [password, setPassword] = useState("");
@@ -68,11 +95,10 @@ export default function AdminPage() {
   const [statusMsg, setStatusMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [saving, setSaving] = useState(false);
+  const [compressing, setCompressing] = useState(false);
 
-  // Add Category form
   const [newCatName, setNewCatName] = useState("");
 
-  // Add Product form
   const [prodName, setProdName] = useState("");
   const [prodNameNe, setProdNameNe] = useState("");
   const [prodCategory, setProdCategory] = useState("l-shape");
@@ -116,23 +142,24 @@ export default function AdminPage() {
     }
   }
 
-  function handlePhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
+  async function handlePhotoPick(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
     if (files.length === 0) return;
     const remaining = 6 - prodImages.length;
     const selected = files.slice(0, remaining);
 
-    selected.forEach((file) => {
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") {
-          setProdImages((prev) =>
-            prev.length < 6 ? [...prev, reader.result as string] : prev
-          );
-        }
-      };
-      reader.readAsDataURL(file);
-    });
+    setCompressing(true);
+    setErrorMsg("");
+    try {
+      const compressed = await Promise.all(
+        selected.map((f) => compressImageToDataUrl(f))
+      );
+      setProdImages((prev) => [...prev, ...compressed].slice(0, 6));
+    } catch {
+      setErrorMsg("Could not process selected photo.");
+    } finally {
+      setCompressing(false);
+    }
     e.target.value = "";
   }
 
@@ -207,7 +234,9 @@ export default function AdminPage() {
       } else {
         setStatusMsg(`Deleted "${product.name}"`);
         setProducts((prev) =>
-          prev.filter((item) => item._id !== product._id && item.slug !== product.slug)
+          prev.filter(
+            (item) => item._id !== product._id && item.slug !== product.slug
+          )
         );
       }
     } catch {
@@ -335,7 +364,6 @@ export default function AdminPage() {
         </div>
       </div>
 
-      {/* Tabs */}
       <div className="mt-6 grid grid-cols-2 gap-2 rounded-2xl bg-[#F3EEE4] p-2 sm:grid-cols-4">
         <button
           type="button"
@@ -386,7 +414,6 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* TAB: ADD PRODUCT */}
       {tab === "add-product" && (
         <form
           onSubmit={handleSaveProduct}
@@ -463,16 +490,17 @@ export default function AdminPage() {
 
           <div className="mt-5 rounded-2xl border border-dashed border-[#C69A45]/70 bg-[#FBF7F0] p-5 text-center">
             <p className="text-xs font-semibold text-[#2B1A12]/80">
-              Product Photos ({prodImages.length} / 6)
+              Product Photos ({prodImages.length} / 6) — Auto-compressed for fast loading
             </p>
             <label className="mt-3 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-full bg-[#2B1A12] px-5 text-xs font-semibold text-[#F8F5EF]">
               <ImagePlus className="h-4 w-4" />
-              Select Photos from Phone / Laptop
+              {compressing ? "Compressing..." : "Select Photos from Phone / Laptop"}
               <input
                 type="file"
                 accept="image/*"
                 multiple
                 onChange={handlePhotoPick}
+                disabled={compressing}
                 className="hidden"
               />
             </label>
@@ -480,11 +508,20 @@ export default function AdminPage() {
             {prodImages.length > 0 && (
               <div className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-6">
                 {prodImages.map((src, i) => (
-                  <div key={i} className="relative overflow-hidden rounded-xl border border-[#E5DED2]">
-                    <img src={src} alt={`Preview ${i + 1}`} className="h-20 w-full object-cover" />
+                  <div
+                    key={i}
+                    className="relative overflow-hidden rounded-xl border border-[#E5DED2]"
+                  >
+                    <img
+                      src={src}
+                      alt={`Preview ${i + 1}`}
+                      className="h-20 w-full object-cover"
+                    />
                     <button
                       type="button"
-                      onClick={() => setProdImages((prev) => prev.filter((_, idx) => idx !== i))}
+                      onClick={() =>
+                        setProdImages((prev) => prev.filter((_, idx) => idx !== i))
+                      }
                       className="absolute right-1 top-1 rounded-full bg-red-600 p-1 text-white"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -508,7 +545,7 @@ export default function AdminPage() {
           <div className="mt-6">
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || compressing}
               className="min-h-[48px] w-full rounded-full bg-[#2B1A12] text-sm font-semibold text-[#F8F5EF] transition hover:bg-[#3F261A] disabled:opacity-60 sm:w-auto sm:px-10"
             >
               {saving ? "Saving..." : "Save Product"}
@@ -517,13 +554,15 @@ export default function AdminPage() {
         </form>
       )}
 
-      {/* TAB: CATEGORIES */}
       {tab === "categories" && (
         <div className="mt-6 rounded-3xl border border-[#E5DED2] bg-[#FFFCF7] p-6">
           <h2 className="font-serif text-2xl font-semibold text-[#2B1A12]">
             Manage Categories
           </h2>
-          <form onSubmit={handleAddCategory} className="mt-4 flex flex-col gap-3 sm:flex-row">
+          <form
+            onSubmit={handleAddCategory}
+            className="mt-4 flex flex-col gap-3 sm:flex-row"
+          >
             <input
               value={newCatName}
               onChange={(e) => setNewCatName(e.target.value)}
@@ -551,7 +590,6 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* TAB: PRODUCTS */}
       {tab === "products" && (
         <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {products.length === 0 ? (
@@ -598,7 +636,6 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* TAB: ORDERS */}
       {tab === "orders" && (
         <div className="mt-6 space-y-4">
           {orders.length === 0 ? (
@@ -639,9 +676,21 @@ export default function AdminPage() {
                   </div>
 
                   <div className="mt-3 grid gap-2 text-sm text-[#2B1A12]/85 sm:grid-cols-2">
-                    {ord.phone && <p><strong>Phone:</strong> {ord.phone}</p>}
-                    {ord.address && <p><strong>Address:</strong> {ord.address}</p>}
-                    {ord.shape && <p><strong>Shape:</strong> {ord.shape}</p>}
+                    {ord.phone && (
+                      <p>
+                        <strong>Phone:</strong> {ord.phone}
+                      </p>
+                    )}
+                    {ord.address && (
+                      <p>
+                        <strong>Address:</strong> {ord.address}
+                      </p>
+                    )}
+                    {ord.shape && (
+                      <p>
+                        <strong>Shape:</strong> {ord.shape}
+                      </p>
+                    )}
                     {(ord.lengthIn || ord.depthIn || ord.heightIn) && (
                       <p>
                         <strong>Size (in):</strong> L: {ord.lengthIn ?? "-"}
