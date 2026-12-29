@@ -1,173 +1,222 @@
-import { notFound } from "next/navigation";
+import { Suspense } from "react";
 import Link from "next/link";
-import { ArrowLeft, Ruler, MessageCircle, ShieldCheck, Layers } from "lucide-react";
+import { notFound } from "next/navigation";
+import { ArrowLeft, MessageCircle, Phone, Ruler } from "lucide-react";
 import { SOFAS, getSofaBySlug } from "@/data/sofas";
+import { getDatabase, isMongoConfigured } from "@/lib/mongodb";
 import SofaGallery from "@/components/sofa/SofaGallery";
 import SofaCard from "@/components/sofa/SofaCard";
-import { buildQuickInquiryWhatsAppUrl } from "@/lib/whatsapp";
+import type { LocalizedText, Sofa, SofaCategorySlug } from "@/types";
 
-export async function generateStaticParams() {
-  return SOFAS.map((sofa) => ({ slug: sofa.slug }));
+function toLocalized(val: unknown, fallbackEn: string, fallbackNe?: string): LocalizedText {
+  if (val && typeof val === "object" && "en" in val) {
+    const obj = val as { en?: unknown; ne?: unknown };
+    const en = String(obj.en ?? fallbackEn);
+    const ne = String(obj.ne ?? fallbackNe ?? en);
+    return { en, ne };
+  }
+  const en = typeof val === "string" && val.trim() ? val : fallbackEn;
+  return { en, ne: fallbackNe || en };
 }
 
-export default async function SofaDetailPage({
+async function getProductBySlug(slug: string): Promise<Sofa | null> {
+  const staticSofa = getSofaBySlug(slug);
+  if (staticSofa) return staticSofa;
+
+  if (!isMongoConfigured()) return null;
+
+  try {
+    const db = await getDatabase();
+    const doc = await db.collection("products").findOne({ slug });
+    if (!doc) return null;
+
+    const images = Array.isArray(doc.images)
+      ? doc.images.filter((img): img is string => typeof img === "string" && img.length > 0)
+      : [];
+
+    const nameEn = String(doc.name ?? "Custom Sofa");
+    const nameNe = String(doc.nameNe || nameEn);
+    const descEn = String(doc.description ?? doc.shortDescription ?? "");
+    const descNe = String(doc.descriptionNe ?? doc.shortDescriptionNe ?? descEn);
+
+    const priceNum =
+      typeof doc.price === "number" && doc.price > 0
+        ? doc.price
+        : typeof doc.startingPriceNpr === "number" && doc.startingPriceNpr > 0
+          ? doc.startingPriceNpr
+          : null;
+
+    return {
+      id: String(doc._id ?? slug),
+      slug: String(doc.slug ?? slug),
+      name: { en: nameEn, ne: nameNe },
+      category: (doc.category ?? "l-shape") as SofaCategorySlug,
+      shortDescription: { en: descEn, ne: descNe },
+      description: { en: descEn, ne: descNe },
+      startingPriceNpr: priceNum,
+      priceLabel: priceNum
+        ? { en: `NPR ${priceNum.toLocaleString("en-IN")}`, ne: `रु. ${priceNum.toLocaleString("en-IN")}` }
+        : { en: "Price on Inquiry", ne: "मूल्यको लागि सम्पर्क गर्नुहोस्" },
+      fabric: toLocalized(doc.fabric, "Premium Velvet / Fabric", "प्रिमियम भेलभेट / फ्याब्रिक"),
+      frameMaterial: { en: "Solid Hardwood Frame", ne: "बलियो काठको फ्रेम" },
+      colours:
+        Array.isArray(doc.colours) && doc.colours.length > 0
+          ? doc.colours.map(String)
+          : ["Cream"],
+      images: images.length > 0 ? images : ["/images/hero/hero-sofa.jpg"],
+      featured: Boolean(doc.featured),
+    } as unknown as Sofa;
+  } catch (error) {
+    console.error("MongoDB product lookup error:", error);
+    return null;
+  }
+}
+
+async function SofaDetailContent({
   params,
 }: {
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const sofa = getSofaBySlug(slug);
+  const sofa = await getProductBySlug(slug);
 
   if (!sofa) {
     notFound();
   }
 
+  const nameText = typeof sofa.name === "string" ? sofa.name : sofa.name.en;
+  const descText =
+    typeof sofa.shortDescription === "string"
+      ? sofa.shortDescription
+      : sofa.shortDescription.en;
+  const fabricText = typeof sofa.fabric === "string" ? sofa.fabric : sofa.fabric.en;
+
   const related = SOFAS.filter((s) => s.slug !== sofa.slug).slice(0, 3);
+  const waText = encodeURIComponent(
+    `Hello A1 Sofa House & Furniture, I am interested in "${nameText}". Please share price and customization details.`
+  );
+  const whatsappUrl = `https://wa.me/9779744341821?text=${waText}`;
   const priceText =
-    sofa.startingPriceNpr !== null
-      ? `Rs. ${sofa.startingPriceNpr.toLocaleString("en-NP")}`
-      : sofa.priceLabel.en;
-  const whatsappUrl = buildQuickInquiryWhatsAppUrl("en", sofa.name.en);
+    sofa.startingPriceNpr && sofa.startingPriceNpr > 0
+      ? `NPR ${sofa.startingPriceNpr.toLocaleString("en-IN")}`
+      : "Price on Inquiry";
 
   return (
-    <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-8 py-10 sm:py-14">
-      {/* Back Link */}
+    <main className="mx-auto max-w-6xl px-4 py-8 sm:px-6 sm:py-12">
       <Link
         href="/collection"
-        className="inline-flex min-h-[40px] items-center gap-2 text-sm font-medium text-espresso-muted hover:text-espresso transition-colors mb-8"
+        className="mb-6 inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[#2B1A12]/80 transition hover:text-[#2B1A12]"
       >
         <ArrowLeft className="h-4 w-4" />
         Back to Collection
       </Link>
 
-      {/* Main Product Grid */}
-      <div className="grid grid-cols-1 gap-10 lg:grid-cols-12 lg:gap-12">
-        {/* Left: Zoomable Gallery */}
-        <div className="lg:col-span-7">
-          <SofaGallery images={sofa.images} name={sofa.name.en} />
+      <div className="grid gap-8 lg:grid-cols-2 lg:gap-12">
+        <div>
+          <SofaGallery images={sofa.images} name={nameText} />
         </div>
 
-        {/* Right: Details */}
-        <div className="lg:col-span-5 flex flex-col">
-          <div className="rounded-3xl border border-border-warm bg-cream-card p-6 sm:p-8 shadow-sm">
-            <span className="inline-flex rounded-full bg-espresso px-3.5 py-1 text-xs font-medium text-cream uppercase tracking-wider">
-              {sofa.category.replace("-", " ")}
+        <div className="flex flex-col">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-[#F3EEE4] px-3 py-1 text-xs font-semibold uppercase tracking-wider text-[#2B1A12]">
+              {sofa.category.replace(/-/g, " ")}
             </span>
+            <span className="rounded-full bg-[#E3C77F]/30 px-3 py-1 text-xs font-medium text-[#2B1A12]">
+              Custom Size Available
+            </span>
+          </div>
 
-            <h1 className="mt-4 font-display text-3xl sm:text-4xl font-semibold leading-tight text-espresso">
-              {sofa.name.en}
-            </h1>
-            <p className="mt-1 text-sm font-medium text-espresso-muted">
-              {sofa.name.ne}
+          <h1 className="font-serif text-3xl font-semibold text-[#2B1A12] sm:text-4xl">
+            {nameText}
+          </h1>
+
+          <p className="mt-4 text-sm leading-relaxed text-[#2B1A12]/80 sm:text-base">
+            {descText}
+          </p>
+
+          <div className="mt-6 rounded-2xl border border-[#E5DED2] bg-[#FFFCF7] p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#2B1A12]/60">
+              Starting Price
+            </p>
+            <p className="mt-1 font-serif text-2xl font-semibold text-[#2B1A12]">
+              {priceText}
             </p>
 
-            <div className="mt-5 pb-5 border-b border-border-warm">
-              <p className="text-xs uppercase tracking-[0.16em] text-espresso-muted">
-                Starting Price
-              </p>
-              <p className="mt-1 font-display text-2xl sm:text-3xl font-semibold text-gold-dark">
-                {priceText}
-              </p>
-            </div>
-
-            <p className="mt-5 text-sm sm:text-base leading-relaxed text-espresso-light">
-              {sofa.description.en}
-            </p>
-
-            {/* Specifications */}
-            <dl className="mt-6 space-y-3 border-t border-border-warm pt-5 text-sm">
-              <div className="flex justify-between gap-4">
-                <dt className="text-espresso-muted flex items-center gap-1.5">
-                  <Ruler className="h-4 w-4 text-gold-dark" />
-                  Standard Size
-                </dt>
-                <dd className="font-semibold text-espresso text-right">
-                  {sofa.standardSizeInches.length}&quot; × {sofa.standardSizeInches.depth}&quot; ×{" "}
-                  {sofa.standardSizeInches.height}&quot; ({sofa.standardSizeInches.seating})
-                </dd>
+            <div className="mt-4 grid grid-cols-2 gap-4 border-t border-[#E5DED2] pt-4 text-sm">
+              <div>
+                <p className="text-xs text-[#2B1A12]/60">Size</p>
+                <p className="mt-0.5 font-medium text-[#2B1A12]">
+                  Custom in Inches
+                </p>
               </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-espresso-muted flex items-center gap-1.5">
-                  <Layers className="h-4 w-4 text-gold-dark" />
-                  Fabric
-                </dt>
-                <dd className="font-medium text-espresso text-right">
-                  {sofa.fabric.en}
-                </dd>
+              <div>
+                <p className="text-xs text-[#2B1A12]/60">Fabric</p>
+                <p className="mt-0.5 font-medium text-[#2B1A12]">
+                  {fabricText}
+                </p>
               </div>
-              <div className="flex justify-between gap-4">
-                <dt className="text-espresso-muted flex items-center gap-1.5">
-                  <ShieldCheck className="h-4 w-4 text-gold-dark" />
-                  Frame
-                </dt>
-                <dd className="font-medium text-espresso text-right">
-                  {sofa.frameMaterial.en}
-                </dd>
-              </div>
-            </dl>
-
-            {/* Colours */}
-            <div className="mt-6 pt-5 border-t border-border-warm">
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-espresso-muted mb-3">
-                Available Colours
-              </p>
-              <div className="flex flex-wrap gap-2.5">
-                {sofa.colors.map((c) => (
-                  <span
-                    key={c.hex}
-                    className="inline-flex items-center gap-2 rounded-full border border-border-warm bg-cream px-3 py-1.5 text-xs font-medium text-espresso"
-                  >
-                    <span
-                      className="h-3.5 w-3.5 rounded-full border border-espresso/20"
-                      style={{ backgroundColor: c.hex }}
-                    />
-                    {c.name.en}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* Action Buttons */}
-            <div className="mt-7 flex flex-col gap-3">
-              <Link
-                href={`/measure?sofa=${sofa.slug}`}
-                className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-full bg-espresso px-6 text-sm font-semibold text-cream hover:bg-espresso-light transition-colors shadow-sm"
-              >
-                <Ruler className="h-4 w-4 text-gold-light" />
-                Order with Custom Measurements
-              </Link>
-
-              <a
-                href={whatsappUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[52px] items-center justify-center gap-2 rounded-full border-2 border-espresso/20 bg-cream px-6 text-sm font-semibold text-espresso hover:border-gold transition-colors"
-              >
-                <MessageCircle className="h-4 w-4 text-whatsapp" />
-                Ask Price on WhatsApp
-              </a>
             </div>
           </div>
+
+          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+            <a
+              href={whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-full bg-[#2B1A12] px-6 text-sm font-semibold text-[#F8F5EF] transition hover:bg-[#3F261A]"
+            >
+              <MessageCircle className="h-4 w-4" />
+              Order on WhatsApp
+            </a>
+            <a
+              href="tel:+9779866203463"
+              className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-[#2B1A12]/25 bg-[#FFFCF7] px-6 text-sm font-semibold text-[#2B1A12] transition hover:border-[#2B1A12]"
+            >
+              <Phone className="h-4 w-4" />
+              Call Showroom
+            </a>
+          </div>
+
+          <Link
+            href="/measure"
+            className="mt-3 inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-[#C69A45]/60 bg-[#F3EEE4]/70 px-6 text-sm font-semibold text-[#2B1A12] transition hover:bg-[#F3EEE4]"
+          >
+            <Ruler className="h-4 w-4" />
+            Send Custom Room Measurement
+          </Link>
         </div>
       </div>
 
-      {/* Related Sofas */}
-      <section className="mt-18 pt-12 border-t border-border-warm">
-        <div className="mb-8">
-          <p className="text-xs font-semibold uppercase tracking-[0.22em] text-gold-dark">
-            More Designs
-          </p>
-          <h2 className="mt-2 font-display text-3xl sm:text-4xl font-semibold text-espresso">
-            You May Also Like
+      {related.length > 0 && (
+        <section className="mt-16 border-t border-[#E5DED2] pt-10">
+          <h2 className="mb-6 font-serif text-2xl font-semibold text-[#2B1A12] sm:text-3xl">
+            Related Designs
           </h2>
-        </div>
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {related.map((item) => (
+              <SofaCard key={item.slug} sofa={item} />
+            ))}
+          </div>
+        </section>
+      )}
+    </main>
+  );
+}
 
-        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3 lg:gap-7">
-          {related.map((item) => (
-            <SofaCard key={item.id} sofa={item} />
-          ))}
+export default function SofaDetailPage({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-6xl px-4 py-16 text-center text-sm text-[#2B1A12]/70">
+          Loading sofa details...
         </div>
-      </section>
-    </div>
+      }
+    >
+      <SofaDetailContent params={params} />
+    </Suspense>
   );
 }
