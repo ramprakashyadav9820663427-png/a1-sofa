@@ -1,26 +1,6 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
+import { ObjectId } from "mongodb";
 import { getDatabase, isMongoConfigured } from "@/lib/mongodb";
-
-const productSchema = z.object({
-  nameEn: z.string().trim().min(2, "English name is required"),
-  nameNe: z.string().trim().min(2, "Nepali name is required"),
-  slug: z
-    .string()
-    .trim()
-    .min(2)
-    .regex(/^[a-z0-9-]+$/, "Slug must be lowercase letters, numbers, or hyphens"),
-  category: z.string().trim().min(2, "Category is required"),
-  shortDescriptionEn: z.string().trim().min(4),
-  shortDescriptionNe: z.string().trim().optional(),
-  startingPriceNpr: z.number().nonnegative().nullable().optional(),
-  fabricEn: z.string().trim().optional(),
-  lengthInches: z.number().min(10).max(300).optional(),
-  depthInches: z.number().min(10).max(200).optional(),
-  heightInches: z.number().min(10).max(200).optional(),
-  images: z.array(z.string().trim().min(1)).min(1, "Add at least 1 photo"),
-  featured: z.boolean().optional(),
-});
 
 export async function GET() {
   try {
@@ -29,16 +9,18 @@ export async function GET() {
     }
 
     const db = await getDatabase();
-    const products = await db
+    const docs = await db
       .collection("products")
       .find({})
       .sort({ createdAt: -1 })
       .toArray();
 
-    return NextResponse.json({
-      ok: true,
-      products: products.map((p) => ({ ...p, _id: String(p._id) })),
-    });
+    const products = docs.map((doc) => ({
+      ...doc,
+      _id: String(doc._id),
+    }));
+
+    return NextResponse.json({ ok: true, products });
   } catch (error) {
     console.error("GET /api/products error:", error);
     return NextResponse.json(
@@ -52,59 +34,112 @@ export async function POST(request: Request) {
   try {
     if (!isMongoConfigured()) {
       return NextResponse.json(
-        { ok: false, error: "MONGODB_URI is not configured in .env.local" },
-        { status: 503 }
+        { ok: false, error: "MongoDB is not configured" },
+        { status: 500 }
       );
     }
 
     const body = await request.json();
-    const parsed = productSchema.safeParse(body);
-    if (!parsed.success) {
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const description =
+      typeof body.description === "string" ? body.description.trim() : "";
+
+    if (!name || !description) {
       return NextResponse.json(
-        {
-          ok: false,
-          error: "Validation failed",
-          details: parsed.error.flatten().fieldErrors,
-        },
+        { ok: false, error: "Product name and description are required." },
+        { status: 400 }
+      );
+    }
+
+    const slug =
+      typeof body.slug === "string" && body.slug.trim()
+        ? body.slug.trim()
+        : name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "");
+
+    const doc = {
+      name,
+      nameNe:
+        typeof body.nameNe === "string" && body.nameNe.trim()
+          ? body.nameNe.trim()
+          : name,
+      slug,
+      category:
+        typeof body.category === "string" && body.category.trim()
+          ? body.category.trim()
+          : "l-shape",
+      price:
+        typeof body.price === "number" && body.price > 0 ? body.price : null,
+      description,
+      images: Array.isArray(body.images) ? body.images.slice(0, 6) : [],
+      featured: Boolean(body.featured),
+      createdAt: new Date().toISOString(),
+    };
+
+    const db = await getDatabase();
+    const result = await db.collection("products").insertOne(doc);
+
+    return NextResponse.json({
+      ok: true,
+      id: String(result.insertedId),
+      product: { ...doc, _id: String(result.insertedId) },
+    });
+  } catch (error) {
+    console.error("POST /api/products error:", error);
+    return NextResponse.json(
+      { ok: false, error: "Failed to save product" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    if (!isMongoConfigured()) {
+      return NextResponse.json(
+        { ok: false, error: "MongoDB is not configured" },
+        { status: 500 }
+      );
+    }
+
+    const { searchParams } = new URL(request.url);
+    const id = searchParams.get("id");
+    const slug = searchParams.get("slug");
+
+    if (!id && !slug) {
+      return NextResponse.json(
+        { ok: false, error: "Product id or slug is required." },
         { status: 400 }
       );
     }
 
     const db = await getDatabase();
-    const existing = await db
-      .collection("products")
-      .findOne({ slug: parsed.data.slug });
+    let filter: Record<string, unknown> = {};
 
-    if (existing) {
+    if (id && ObjectId.isValid(id)) {
+      filter = { _id: new ObjectId(id) };
+    } else if (slug) {
+      filter = { slug };
+    } else {
+      filter = { slug: id };
+    }
+
+    const result = await db.collection("products").deleteOne(filter);
+
+    if (result.deletedCount === 0) {
       return NextResponse.json(
-        { ok: false, error: "Product with this slug already exists" },
-        { status: 409 }
+        { ok: false, error: "Product not found." },
+        { status: 404 }
       );
     }
 
-    const doc = {
-      ...parsed.data,
-      shortDescriptionNe:
-        parsed.data.shortDescriptionNe || parsed.data.shortDescriptionEn,
-      startingPriceNpr: parsed.data.startingPriceNpr ?? null,
-      fabricEn: parsed.data.fabricEn || "Custom Choice",
-      lengthInches: parsed.data.lengthInches ?? 84,
-      depthInches: parsed.data.depthInches ?? 35,
-      heightInches: parsed.data.heightInches ?? 34,
-      featured: Boolean(parsed.data.featured),
-      createdAt: new Date(),
-    };
-
-    const result = await db.collection("products").insertOne(doc);
-
-    return NextResponse.json(
-      { ok: true, product: { ...doc, _id: String(result.insertedId) } },
-      { status: 201 }
-    );
+    return NextResponse.json({ ok: true });
   } catch (error) {
-    console.error("POST /api/products error:", error);
+    console.error("DELETE /api/products error:", error);
     return NextResponse.json(
-      { ok: false, error: "Failed to save product" },
+      { ok: false, error: "Failed to delete product" },
       { status: 500 }
     );
   }

@@ -1,8 +1,35 @@
 import { NextResponse } from "next/server";
-import { randomUUID } from "crypto";
-import { getDatabase, isMongoConfigured } from "@/lib/mongodb";
 import { measurementOrderSchema } from "@/lib/validation";
 import { buildOrderWhatsAppUrl } from "@/lib/whatsapp";
+import { getDatabase, isMongoConfigured } from "@/lib/mongodb";
+
+export async function GET() {
+  try {
+    if (!isMongoConfigured()) {
+      return NextResponse.json({ ok: true, orders: [] });
+    }
+
+    const db = await getDatabase();
+    const docs = await db
+      .collection("orders")
+      .find({})
+      .sort({ createdAt: -1 })
+      .toArray();
+
+    const orders = docs.map((doc) => ({
+      ...doc,
+      _id: String(doc._id),
+    }));
+
+    return NextResponse.json({ ok: true, orders });
+  } catch (error) {
+    console.error("GET /api/orders error:", error);
+    return NextResponse.json(
+      { ok: false, error: "Failed to load orders" },
+      { status: 500 }
+    );
+  }
+}
 
 export async function POST(request: Request) {
   try {
@@ -13,49 +40,46 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           ok: false,
-          error: "Validation failed",
-          details: parsed.error.flatten().fieldErrors,
+          error: "Please check all required measurement fields.",
+          details: parsed.error.flatten(),
         },
         { status: 400 }
       );
     }
 
-    const data = parsed.data;
-    const orderId = `A1-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const orderData = parsed.data;
+    const referenceCode = `A1-${Date.now().toString(36).toUpperCase().slice(-8)}`;
     const createdAt = new Date().toISOString();
 
-    let savedToDatabase = false;
+    let savedToDb = false;
 
     if (isMongoConfigured()) {
-      const db = await getDatabase();
-      await db.collection("orders").insertOne({
-        orderId,
-        ...data,
-        status: "pending",
-        createdAt: new Date(createdAt),
-      });
-      savedToDatabase = true;
+      try {
+        const db = await getDatabase();
+        await db.collection("orders").insertOne({
+          referenceCode,
+          ...orderData,
+          status: "new",
+          createdAt,
+        });
+        savedToDb = true;
+      } catch (dbError) {
+        console.error("MongoDB order insert error:", dbError);
+      }
     }
 
-    const whatsappUrl = buildOrderWhatsAppUrl(data, orderId);
+    const whatsappUrl = buildOrderWhatsAppUrl(orderData, referenceCode);
 
-    return NextResponse.json(
-      {
-        ok: true,
-        orderId,
-        savedToDatabase,
-        whatsappUrl,
-        createdAt,
-      },
-      { status: 201 }
-    );
+    return NextResponse.json({
+      ok: true,
+      referenceCode,
+      savedToDb,
+      whatsappUrl,
+    });
   } catch (error) {
-    console.error("Order submission error:", error);
+    console.error("POST /api/orders error:", error);
     return NextResponse.json(
-      {
-        ok: false,
-        error: "Unable to process your order right now. Please try WhatsApp directly.",
-      },
+      { ok: false, error: "Failed to submit order" },
       { status: 500 }
     );
   }
