@@ -1,4 +1,5 @@
 ﻿export const instant = false;
+
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -12,12 +13,20 @@ import type { LocalizedText, Sofa, SofaCategorySlug } from "@/types";
 function toLocalized(val: unknown, fallbackEn: string, fallbackNe?: string): LocalizedText {
   if (val && typeof val === "object" && "en" in val) {
     const obj = val as { en?: unknown; ne?: unknown };
-    const en = String(obj.en ?? fallbackEn);
-    const ne = String(obj.ne ?? fallbackNe ?? en);
+    const en = typeof obj.en === "string" && obj.en.trim() ? obj.en.trim() : fallbackEn;
+    const ne = typeof obj.ne === "string" && obj.ne.trim() ? obj.ne.trim() : (fallbackNe || en);
     return { en, ne };
   }
-  const en = typeof val === "string" && val.trim() ? val : fallbackEn;
+  const en = typeof val === "string" && val.trim() ? val.trim() : fallbackEn;
   return { en, ne: fallbackNe || en };
+}
+
+function slugToTitle(slug: string): string {
+  return slug
+    .split("-")
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
 }
 
 async function getProductBySlug(slug: string): Promise<Sofa | null> {
@@ -35,10 +44,22 @@ async function getProductBySlug(slug: string): Promise<Sofa | null> {
       ? doc.images.filter((img): img is string => typeof img === "string" && img.length > 0)
       : [];
 
-    const nameEn = String(doc.name ?? "Custom Sofa");
-    const nameNe = String(doc.nameNe || nameEn);
-    const descEn = String(doc.description ?? doc.shortDescription ?? "");
-    const descNe = String(doc.descriptionNe ?? doc.shortDescriptionNe ?? descEn);
+    const fallbackTitle = slugToTitle(String(doc.slug ?? slug));
+    const nameLoc = toLocalized(
+      doc.name ?? doc.nameEn ?? doc.title,
+      fallbackTitle,
+      typeof doc.nameNe === "string" && doc.nameNe.trim() ? doc.nameNe.trim() : fallbackTitle
+    );
+
+    const descLoc = toLocalized(
+      doc.shortDescription ?? doc.description ?? doc.shortDesc ?? doc.details,
+      "",
+      typeof doc.descriptionNe === "string"
+        ? doc.descriptionNe
+        : typeof doc.shortDescriptionNe === "string"
+          ? doc.shortDescriptionNe
+          : ""
+    );
 
     const priceNum =
       typeof doc.price === "number" && doc.price > 0
@@ -50,16 +71,16 @@ async function getProductBySlug(slug: string): Promise<Sofa | null> {
     return {
       id: String(doc._id ?? slug),
       slug: String(doc.slug ?? slug),
-      name: { en: nameEn, ne: nameNe },
+      name: nameLoc,
       category: (doc.category ?? "l-shape") as SofaCategorySlug,
-      shortDescription: { en: descEn, ne: descNe },
-      description: { en: descEn, ne: descNe },
+      shortDescription: descLoc,
+      description: descLoc,
       startingPriceNpr: priceNum,
       priceLabel: priceNum
-        ? { en: `NPR ${priceNum.toLocaleString("en-IN")}`, ne: `à¤°à¥. ${priceNum.toLocaleString("en-IN")}` }
-        : { en: "Price on Inquiry", ne: "à¤®à¥‚à¤²à¥à¤¯à¤•à¥‹ à¤²à¤¾à¤—à¤¿ à¤¸à¤®à¥à¤ªà¤°à¥à¤• à¤—à¤°à¥à¤¨à¥à¤¹à¥‹à¤¸à¥" },
-      fabric: toLocalized(doc.fabric, "Premium Velvet / Fabric", "à¤ªà¥à¤°à¤¿à¤®à¤¿à¤¯à¤® à¤­à¥‡à¤²à¤­à¥‡à¤Ÿ / à¤«à¥à¤¯à¤¾à¤¬à¥à¤°à¤¿à¤•"),
-      frameMaterial: { en: "Solid Hardwood Frame", ne: "à¤¬à¤²à¤¿à¤¯à¥‹ à¤•à¤¾à¤ à¤•à¥‹ à¤«à¥à¤°à¥‡à¤®" },
+        ? { en: `NPR ${priceNum.toLocaleString("en-IN")}`, ne: `रु. ${priceNum.toLocaleString("en-IN")}` }
+        : { en: "Price on Inquiry", ne: "मूल्यको लागि सम्पर्क गर्नुहोस्" },
+      fabric: toLocalized(doc.fabric, "Premium Velvet / Fabric", "प्रिमियम भेलभेट / फ्याब्रिक"),
+      frameMaterial: { en: "Solid Hardwood Frame", ne: "बलियो काठको फ्रेम" },
       colours:
         Array.isArray(doc.colours) && doc.colours.length > 0
           ? doc.colours.map(String)
@@ -131,9 +152,11 @@ async function SofaDetailContent({
             {nameText}
           </h1>
 
-          <p className="mt-4 text-sm leading-relaxed text-[#2B1A12]/80 sm:text-base">
-            {descText}
-          </p>
+          {descText ? (
+            <p className="mt-4 text-sm leading-relaxed text-[#2B1A12]/80 sm:text-base">
+              {descText}
+            </p>
+          ) : null}
 
           <div className="mt-6 rounded-2xl border border-[#E5DED2] bg-[#FFFCF7] p-5">
             <p className="text-xs font-semibold uppercase tracking-wider text-[#2B1A12]/60">
