@@ -11,14 +11,18 @@ import {
   ImagePlus,
   CheckCircle2,
   AlertCircle,
+  Lock,
+  LogOut,
 } from "lucide-react";
+
+const ADMIN_PASS = "a1sofa2026";
+const AUTH_KEY = "a1-admin-auth";
 
 interface AdminCategory {
   _id?: string;
   nameEn: string;
   nameNe: string;
   slug: string;
-  image?: string;
 }
 
 interface AdminProduct {
@@ -34,6 +38,10 @@ interface AdminProduct {
 }
 
 export default function AdminPage() {
+  const [authed, setAuthed] = useState(false);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [authError, setAuthError] = useState("");
+
   const [tab, setTab] = useState<"product" | "category" | "manage">("product");
   const [status, setStatus] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -44,20 +52,25 @@ export default function AdminPage() {
   // Category form state
   const [catNameEn, setCatNameEn] = useState("");
   const [catNameNe, setCatNameNe] = useState("");
-  const [catSlug, setCatSlug] = useState("");
-  const [catImage, setCatImage] = useState("");
 
-  // Product form state (supports 5-6+ photos)
+  // Product form state (up to 6 real photos)
   const [pNameEn, setPNameEn] = useState("");
   const [pNameNe, setPNameNe] = useState("");
-  const [pSlug, setPSlug] = useState("");
   const [pCategory, setPCategory] = useState("l-shape");
   const [pDescEn, setPDescEn] = useState("");
   const [pPrice, setPPrice] = useState("");
-  const [pFabric, setPFabric] = useState("");
   const [pFeatured, setPFeatured] = useState(false);
-  const [photoInput, setPhotoInput] = useState("");
   const [pImages, setPImages] = useState<string[]>([]);
+
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem(AUTH_KEY) === "1") {
+        setAuthed(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const loadData = async () => {
     try {
@@ -70,13 +83,13 @@ export default function AdminPage() {
       if (cData.ok) setCategories(cData.categories || []);
       if (pData.ok) setProducts(pData.products || []);
     } catch {
-      // ignore initial offline load
+      // ignore offline
     }
   };
 
   useEffect(() => {
-    loadData();
-  }, []);
+    if (authed) loadData();
+  }, [authed]);
 
   const toSlug = (val: string) =>
     val
@@ -85,15 +98,53 @@ export default function AdminPage() {
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "");
 
-  const addPhotoUrl = () => {
-    const clean = photoInput.trim();
-    if (!clean) return;
-    if (pImages.length >= 6) {
-      setStatus({ type: "err", msg: "Maximum 6 photos per product." });
+  const handleLogin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (passwordInput === ADMIN_PASS) {
+      setAuthed(true);
+      setAuthError("");
+      try {
+        window.sessionStorage.setItem(AUTH_KEY, "1");
+      } catch {
+        // ignore
+      }
+    } else {
+      setAuthError("Wrong password. Please try again.");
+    }
+  };
+
+  const handleLogout = () => {
+    setAuthed(false);
+    setPasswordInput("");
+    try {
+      window.sessionStorage.removeItem(AUTH_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
+  // Real File Picker: pick 1–6 photos straight from phone gallery or laptop
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    const remaining = 6 - pImages.length;
+    if (remaining <= 0) {
+      setStatus({ type: "err", msg: "Maximum 6 photos allowed per product." });
       return;
     }
-    setPImages((prev) => [...prev, clean]);
-    setPhotoInput("");
+
+    const selected = files.slice(0, remaining);
+    selected.forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          setPImages((prev) => [...prev, reader.result as string]);
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+    e.target.value = "";
   };
 
   const removePhoto = (index: number) => {
@@ -110,9 +161,8 @@ export default function AdminPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           nameEn: catNameEn,
-          nameNe: catNameNe,
-          slug: catSlug || toSlug(catNameEn),
-          image: catImage || undefined,
+          nameNe: catNameNe.trim() || catNameEn,
+          slug: toSlug(catNameEn),
         }),
       });
       const data = await res.json();
@@ -122,8 +172,6 @@ export default function AdminPage() {
         setStatus({ type: "ok", msg: "Category created successfully!" });
         setCatNameEn("");
         setCatNameNe("");
-        setCatSlug("");
-        setCatImage("");
         loadData();
       }
     } catch {
@@ -136,7 +184,7 @@ export default function AdminPage() {
   const handleCreateProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (pImages.length === 0) {
-      setStatus({ type: "err", msg: "Please add at least 1 photo URL." });
+      setStatus({ type: "err", msg: "Please upload at least 1 photo." });
       return;
     }
     setLoading(true);
@@ -147,12 +195,11 @@ export default function AdminPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           nameEn: pNameEn,
-          nameNe: pNameNe || pNameEn,
-          slug: pSlug || toSlug(pNameEn),
+          nameNe: pNameNe.trim() || pNameEn,
+          slug: toSlug(pNameEn),
           category: pCategory,
           shortDescriptionEn: pDescEn,
           startingPriceNpr: pPrice ? Number(pPrice) : null,
-          fabricEn: pFabric || undefined,
           images: pImages,
           featured: pFeatured,
         }),
@@ -164,10 +211,8 @@ export default function AdminPage() {
         setStatus({ type: "ok", msg: "Product saved successfully!" });
         setPNameEn("");
         setPNameNe("");
-        setPSlug("");
         setPDescEn("");
         setPPrice("");
-        setPFabric("");
         setPImages([]);
         setPFeatured(false);
         loadData();
@@ -194,10 +239,60 @@ export default function AdminPage() {
 
   const allCategoryOptions = [
     ...defaultCategories,
-    ...categories.filter(
-      (c) => !defaultCategories.some((d) => d.slug === c.slug)
-    ),
+    ...categories.filter((c) => !defaultCategories.some((d) => d.slug === c.slug)),
   ];
+
+  // LOCKED LOGIN SCREEN
+  if (!authed) {
+    return (
+      <div className="mx-auto flex min-h-[75vh] max-w-md items-center justify-center px-4 py-12">
+        <form
+          onSubmit={handleLogin}
+          className="w-full rounded-3xl border border-gold/40 bg-cream-card p-8 shadow-xl shadow-espresso/10 space-y-5 text-center"
+        >
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-espresso text-gold-light">
+            <Lock className="h-6 w-6" />
+          </div>
+          <div>
+            <h1 className="font-display text-3xl font-semibold text-espresso">
+              Admin Login
+            </h1>
+            <p className="mt-1 text-xs text-espresso-muted">
+              A1 Sofa Showroom Control Panel
+            </p>
+          </div>
+
+          <input
+            type="password"
+            required
+            value={passwordInput}
+            onChange={(e) => setPasswordInput(e.target.value)}
+            placeholder="Enter admin password"
+            className="w-full min-h-[50px] rounded-xl border border-border-warm bg-cream px-4 text-center text-sm text-espresso focus:border-gold focus:outline-none"
+          />
+
+          {authError && (
+            <p className="text-xs font-medium text-red-600">{authError}</p>
+          )}
+
+          <button
+            type="submit"
+            className="w-full min-h-[50px] rounded-full bg-espresso text-sm font-semibold text-cream hover:bg-espresso-light transition-colors cursor-pointer"
+          >
+            Unlock Admin Panel
+          </button>
+
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-espresso-muted hover:text-espresso"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back to Website
+          </Link>
+        </form>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
@@ -211,16 +306,26 @@ export default function AdminPage() {
             Admin Dashboard
           </h1>
         </div>
-        <Link
-          href="/"
-          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full border border-espresso/20 bg-cream-card px-5 text-xs font-semibold text-espresso hover:border-gold self-start"
-        >
-          <ArrowLeft className="h-4 w-4 text-gold-dark" />
-          View Website
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link
+            href="/"
+            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full border border-espresso/20 bg-cream-card px-4 text-xs font-semibold text-espresso hover:border-gold"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 text-gold-dark" />
+            View Website
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-4 text-xs font-semibold text-red-700 hover:bg-red-100 cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Logout
+          </button>
+        </div>
       </div>
 
-      {/* Mobile-First Tabs */}
+      {/* Tabs */}
       <div className="grid grid-cols-3 gap-2 rounded-2xl border border-border-warm bg-cream-soft p-1.5 mb-6">
         <button
           type="button"
@@ -228,7 +333,7 @@ export default function AdminPage() {
             setTab("product");
             setStatus(null);
           }}
-          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer ${
             tab === "product"
               ? "bg-espresso text-cream shadow-sm"
               : "text-espresso hover:bg-cream-card"
@@ -243,7 +348,7 @@ export default function AdminPage() {
             setTab("category");
             setStatus(null);
           }}
-          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer ${
             tab === "category"
               ? "bg-espresso text-cream shadow-sm"
               : "text-espresso hover:bg-cream-card"
@@ -258,7 +363,7 @@ export default function AdminPage() {
             setTab("manage");
             setStatus(null);
           }}
-          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+          className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl text-xs sm:text-sm font-semibold cursor-pointer ${
             tab === "manage"
               ? "bg-espresso text-cream shadow-sm"
               : "text-espresso hover:bg-cream-card"
@@ -269,7 +374,6 @@ export default function AdminPage() {
         </button>
       </div>
 
-      {/* Status Alert */}
       {status && (
         <div
           className={`mb-6 flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-sm ${
@@ -287,7 +391,7 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* TAB 1: Add Product (5-6 Photos) */}
+      {/* TAB 1: Add Product with Real Photo Upload */}
       {tab === "product" && (
         <form
           onSubmit={handleCreateProduct}
@@ -304,23 +408,19 @@ export default function AdminPage() {
                 type="text"
                 required
                 value={pNameEn}
-                onChange={(e) => {
-                  setPNameEn(e.target.value);
-                  setPSlug(toSlug(e.target.value));
-                }}
+                onChange={(e) => setPNameEn(e.target.value)}
                 placeholder="e.g., Wooden Home Daraz"
                 className="mt-1.5 w-full min-h-[46px] rounded-xl border border-border-warm bg-cream px-3.5 text-sm text-espresso focus:border-gold focus:outline-none"
               />
             </label>
 
             <label className="block text-xs font-semibold text-espresso-light">
-              Product Name (Nepali) *
+              Product Name (Nepali, Optional)
               <input
                 type="text"
-                required
                 value={pNameNe}
                 onChange={(e) => setPNameNe(e.target.value)}
-                placeholder="उदा: काठको घर दराज"
+                placeholder="Leave blank to use English name"
                 className="mt-1.5 w-full min-h-[46px] rounded-xl border border-border-warm bg-cream px-3.5 text-sm text-espresso focus:border-gold focus:outline-none"
               />
             </label>
@@ -364,34 +464,28 @@ export default function AdminPage() {
             </label>
           </div>
 
-          {/* Photo URLs Adder (5-6 Photos) */}
-          <div className="rounded-2xl border border-border-warm bg-cream-soft/70 p-4 space-y-3">
+          {/* REAL PHOTO UPLOAD FROM PHONE / LAPTOP */}
+          <div className="rounded-2xl border-2 border-dashed border-gold/50 bg-cream-soft/60 p-5 text-center space-y-3">
             <p className="text-xs font-semibold text-espresso">
               Product Photos ({pImages.length} / 6)
             </p>
-            <div className="flex gap-2">
+            <label className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full bg-espresso px-6 text-xs sm:text-sm font-semibold text-cream hover:bg-espresso-light cursor-pointer">
+              <ImagePlus className="h-4 w-4 text-gold-light" />
+              Select Photos from Phone / Laptop
               <input
-                type="text"
-                value={photoInput}
-                onChange={(e) => setPhotoInput(e.target.value)}
-                placeholder="Paste image URL or /images/sofas/..."
-                className="flex-1 min-h-[44px] rounded-xl border border-border-warm bg-cream-card px-3.5 text-sm text-espresso focus:border-gold focus:outline-none"
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={handleFileUpload}
+                className="hidden"
               />
-              <button
-                type="button"
-                onClick={addPhotoUrl}
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-espresso px-4 text-xs font-semibold text-cream hover:bg-espresso-light cursor-pointer"
-              >
-                <ImagePlus className="h-4 w-4 text-gold-light" />
-                Add
-              </button>
-            </div>
+            </label>
 
             {pImages.length > 0 && (
-              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 pt-2">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 pt-3">
                 {pImages.map((src, idx) => (
                   <div
-                    key={`${src}-${idx}`}
+                    key={idx}
                     className="relative aspect-square overflow-hidden rounded-xl border border-border-warm bg-cream-card"
                   >
                     <img
@@ -433,7 +527,7 @@ export default function AdminPage() {
         </form>
       )}
 
-      {/* TAB 2: Create Categories */}
+      {/* TAB 2: Categories */}
       {tab === "category" && (
         <div className="space-y-6">
           <form
@@ -450,22 +544,18 @@ export default function AdminPage() {
                   type="text"
                   required
                   value={catNameEn}
-                  onChange={(e) => {
-                    setCatNameEn(e.target.value);
-                    setCatSlug(toSlug(e.target.value));
-                  }}
+                  onChange={(e) => setCatNameEn(e.target.value)}
                   placeholder="e.g., Hospital Table"
                   className="mt-1.5 w-full min-h-[46px] rounded-xl border border-border-warm bg-cream px-3.5 text-sm text-espresso focus:border-gold focus:outline-none"
                 />
               </label>
               <label className="block text-xs font-semibold text-espresso-light">
-                Category Name (Nepali) *
+                Category Name (Nepali, Optional)
                 <input
                   type="text"
-                  required
                   value={catNameNe}
                   onChange={(e) => setCatNameNe(e.target.value)}
-                  placeholder="उदा: हस्पिटल टेबल"
+                  placeholder="Leave blank to use English name"
                   className="mt-1.5 w-full min-h-[46px] rounded-xl border border-border-warm bg-cream px-3.5 text-sm text-espresso focus:border-gold focus:outline-none"
                 />
               </label>
@@ -502,13 +592,13 @@ export default function AdminPage() {
         <div className="space-y-4">
           {products.length === 0 ? (
             <div className="rounded-3xl border border-border-warm bg-cream-card p-10 text-center text-sm text-espresso-muted">
-              No custom products added in MongoDB yet. Use &ldquo;Add Product&rdquo; to add products with 5–6 photos.
+              No custom products added in MongoDB yet. Use &ldquo;Add Product&rdquo; to upload photos.
             </div>
           ) : (
             products.map((prod) => (
               <div
                 key={prod.slug}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-border-warm bg-cream-card p-4 shadow-sm"
+                className="flex items-center justify-between gap-4 rounded-2xl border border-border-warm bg-cream-card p-4 shadow-sm"
               >
                 <div className="flex items-center gap-3">
                   <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-cream-soft border border-border-warm">
